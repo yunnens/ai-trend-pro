@@ -325,7 +325,7 @@ H4:["4h",14400],
 D1:["1day",86400]
 };
 
-let goldApiKey="";
+let goldApiKey=localStorage.getItem("goldApiKey")||"";
 let goldBusy=false;
 let goldLastRequest=0;
 let goldCache={};
@@ -338,11 +338,20 @@ return /BUY|BULL/.test(t)?"buy":
 }
 
 function connectGold(){
-goldApiKey=goldEl("goldKey").value.trim();
-if(!goldApiKey)return;
-goldEl("goldKey").value="";
-refreshGold();
+  const key=goldEl("goldKey").value.trim();
+  if(key){
+    goldApiKey=key;
+    localStorage.setItem("goldApiKey",key);
+    goldCache={};
+  }
+  if(!goldApiKey)return;
+  goldEl("goldKey").value="";
+  refreshGold();
 }
+
+window.addEventListener("load",()=>{
+  if(goldApiKey)refreshGold();
+});
 
 async function goldCandles(name){
 const [interval,sec]=goldFrames[name];
