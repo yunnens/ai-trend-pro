@@ -1,0 +1,264 @@
+ 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI TREND PRO V1.0</title>
+<style>
+*{box-sizing:border-box}
+body{background:#080e19;color:#fff;font-family:Arial;margin:0;padding:16px}
+h1{color:#38bdf8;font-size:26px}
+.card{background:#121e30;border:1px solid #25354b;border-radius:14px;padding:16px;margin:12px 0}
+.buy{color:#22c55e}
+.sell{color:#f87171}
+.wait{color:#fbbf24}
+.big{font-size:30px;font-weight:bold}
+small{color:#94a3b8}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:12px 4px;border-bottom:1px solid #25354b;text-align:left}
+button{background:#2563eb;color:white;border:0;border-radius:8px;padding:12px;width:100%;font-size:16px}
+</style>
+</head>
+<body>
+
+<h1>AI TREND PRO V1.0</h1>
+<small>BTC/USD | Trend & Entry Monitor</small>
+
+<div class="card">
+<small>Market price — last closed M5</small>
+<div id="price" class="big">--</div>
+</div>
+
+<div class="card">
+<small>Main Trend Direction</small>
+<div id="trend" class="big wait">LOADING</div>
+<p id="reason"></p>
+</div>
+
+<div class="card">
+<small>Entry Signal</small>
+<div id="signal" class="big wait">WAIT</div>
+<p id="detail"></p>
+</div>
+
+<div class="card">
+<h3>Multi-Timeframe Analysis</h3>
+<table>
+<thead>
+<tr><th>TF</th><th>Trend</th><th>K / D</th><th>Momentum</th></tr>
+</thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+
+<div class="card">
+<small>Stochastic (3,3,3) | Levels 90 / 6</small>
+<p id="updated">Connecting...</p>
+<button onclick="refresh()">Refresh Market</button>
+</div>
+
+<script>
+const frames={
+ M5:300,M15:900,M30:1800,
+ H1:3600,H4:14400,D1:86400
+};
+
+function avg(a){
+ return a.reduce((s,v)=>s+v,0)/a.length;
+}
+
+function sma(a,n){
+ return a.slice(n-1).map((_,i)=>avg(a.slice(i,i+n)));
+}
+
+function ema(a,n){
+ let e=avg(a.slice(0,n));
+ for(let i=n;i<a.length;i++){
+  e=a[i]*2/(n+1)+e*(1-2/(n+1));
+ }
+ return e;
+}
+
+async function candles(sec){
+ const base=sec===1800?900:sec===14400?3600:sec;
+ const url="https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity="+base;
+ const r=await fetch(url,{signal:AbortSignal.timeout(20000)});
+ if(!r.ok)throw Error("Market API unavailable");
+ const data=await r.json();
+ const now=Date.now()/1000;
+ const groups=new Map();
+
+ for(const c of data.sort((a,b)=>a[0]-b[0])){
+  const t=Math.floor(c[0]/sec)*sec;
+  if(t+sec>now)continue;
+  const g=groups.get(t)||[];
+  g.push(c);
+  groups.set(t,g);
+ }
+
+ const bars=[...groups.entries()]
+ .filter(([t,g])=>g.length===sec/base &&
+ g.every((c,i)=>c[0]===t+i*base))
+ .map(([t,g])=>({
+  t,
+  high:Math.max(...g.map(c=>c[2])),
+  low:Math.min(...g.map(c=>c[1])),
+  close:g.at(-1)[4]
+ }));
+
+ if(bars.length<55)throw Error("Insufficient candles");
+ if(now-bars.at(-1).t-sec>120)
+ throw Error("Stale candles");
+
+ for(let i=bars.length-54;i<bars.length;i++){
+  if(bars[i].t-bars[i-1].t!==sec)
+   throw Error("Missing candles");
+ }
+ return bars;
+}
+
+function analyse(b){
+ const c=b.map(x=>x.close);
+ const p=c.at(-1);
+ const e20=ema(c,20);
+ const e50=ema(c,50);
+ const mid=avg(c.slice(-20));
+ const previousMid=avg(c.slice(-21,-1));
+
+ let trend="SIDEWAYS";
+ if(p>e20 && e20>e50 && mid>previousMid)
+  trend="BULLISH";
+ if(p<e20 && e20<e50 && mid<previousMid)
+  trend="BEARISH";
+
+ const raw=[];
+ for(let i=2;i<b.length;i++){
+  const w=b.slice(i-2,i+1);
+  const h=Math.max(...w.map(x=>x.high));
+  const l=Math.min(...w.map(x=>x.low));
+  raw.push(h===l?50:100*(b[i].close-l)/(h-l));
+ }
+
+ const ks=sma(raw,3);
+ const ds=sma(ks,3);
+ const k=ks.at(-1),d=ds.at(-1);
+ const pk=ks.at(-2),pd=ds.at(-2);
+ const up=pk<=pd && k>d;
+ const down=pk>=pd && k<d;
+
+ let momentum="WEAKENING";
+ if(up)momentum="BUY CROSS";
+ else if(down)momentum="SELL CROSS";
+ else if(k<=6)momentum="OVERSOLD";
+ else if(k>=90)momentum="OVERBOUGHT";
+ else if(k>d && k>pk)momentum="BULLISH";
+ else if(k<d && k<pk)momentum="BEARISH";
+
+ return {p,trend,k,d,pk,up,down,momentum};
+}
+
+function show(id,value,color){
+ const e=document.getElementById(id);
+ e.textContent=value;
+ e.className="big "+color;
+}
+
+let busy=false;
+
+async function refresh(){
+ if(busy)return;
+ busy=true;
+
+ try{
+  const a={};
+  for(const [name,sec] of Object.entries(frames)){
+   a[name]=analyse(await candles(sec));
+  }
+
+  let trend="SIDEWAYS";
+  if(a.D1.trend==="BULLISH" &&
+     a.H4.trend==="BULLISH")
+   trend="BULLISH";
+
+  if(a.D1.trend==="BEARISH" &&
+     a.H4.trend==="BEARISH")
+   trend="BEARISH";
+
+  let signal="WAIT";
+  let detail="Waiting for trend-aligned entry";
+
+  if(trend==="BULLISH" &&
+     a.H1.trend==="BULLISH" &&
+     a.M30.trend!=="BEARISH"){
+
+   if(a.M15.k>a.M15.d && a.M5.up){
+    signal="BUY WATCH";
+    detail="Bullish trend and fresh M5 entry";
+   }else if(a.M5.k<=6 || a.M15.k<=6){
+    signal="BUY READINESS";
+    detail="Monitoring bullish pullback";
+   }
+  }
+
+  if(trend==="BEARISH" &&
+     a.H1.trend==="BEARISH" &&
+     a.M30.trend!=="BULLISH"){
+
+   if(a.M15.k<a.M15.d && a.M5.down){
+    signal="SELL WATCH";
+    detail="Bearish trend and fresh M5 entry";
+   }else if(a.M5.k>=90 || a.M15.k>=90){
+    signal="SELL READINESS";
+    detail="Monitoring bearish pullback";
+   }
+  }
+
+  const color=t=>t.includes("BULL")||
+  t.includes("BUY")?"buy":
+  t.includes("BEAR")||
+  t.includes("SELL")?"sell":"wait";
+
+  show("trend",trend,color(trend));
+  show("signal",signal,color(signal));
+
+  document.getElementById("price").textContent=
+   "$"+a.M5.p.toLocaleString("en-US");
+
+  document.getElementById("reason").textContent=
+   "D1: "+a.D1.trend+" | H4: "+a.H4.trend+
+   " | H1: "+a.H1.trend;
+
+  document.getElementById("detail").textContent=detail;
+
+  document.getElementById("rows").innerHTML=
+   Object.entries(a).map(([n,x])=>
+    `<tr><td>${n}</td>
+    <td class="${color(x.trend)}">${x.trend}</td>
+    <td>${x.k.toFixed(1)} / ${x.d.toFixed(1)}</td>
+    <td class="${color(x.momentum)}">${x.momentum}</td></tr>`
+   ).join("");
+
+  document.getElementById("updated").textContent=
+   "Updated: "+new Date().toLocaleString()+
+   " | Closed candles only";
+
+ }catch(e){
+  show("trend","DATA ERROR","wait");
+  show("signal","WAIT","wait");
+  document.getElementById("price").textContent="--";
+  document.getElementById("rows").innerHTML="";
+  document.getElementById("reason").textContent="";
+  document.getElementById("detail").textContent=
+   "No valid trading signal";
+  document.getElementById("updated").textContent=e.message;
+ }finally{
+  busy=false;
+ }
+}
+
+refresh();
+setInterval(refresh,60000);
+</script>
+</body>
+</html>
