@@ -108,7 +108,7 @@ async function candles(sec){
  }));
 
  if(bars.length<55)throw Error("Insufficient candles");
- if(now-bars.at(-1).t-sec>120)
+ if(bars.at(-1).t+sec < Math.floor(now/sec)*sec)
  throw Error("Stale candles");
 
  for(let i=bars.length-54;i<bars.length;i++){
