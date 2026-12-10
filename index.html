@@ -355,7 +355,7 @@ return cached.bars;
 const params=new URLSearchParams({
 symbol:"XAU/USD",
 interval,
-outputsize:"100",
+outputsize:"200",
 timezone:"UTC",
 apikey:goldApiKey
 });
@@ -374,7 +374,9 @@ if(!Array.isArray(j.values))
 throw Error("Gold API unavailable or plan restricted");
 
 const bars=j.values.map(x=>({
-t:Date.parse(x.datetime.replace(" ","T")+"Z")/1000,
+t:Date.parse(x.datetime.length===10
+? x.datetime+"T00:00:00Z"
+: x.datetime.replace(" ","T")+"Z")/1000,
 high:Number(x.high),
 low:Number(x.low),
 close:Number(x.close)
