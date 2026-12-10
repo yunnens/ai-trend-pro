@@ -260,5 +260,265 @@ async function refresh(){
 refresh();
 setInterval(refresh,60000);
 </script>
+
+<section id="gold">
+<h1 style="color:#eab308">GOLD XAU/USD</h1>
+
+<div class="card">
+<small>Twelve Data API Key</small>
+<input id="goldKey" type="password"
+placeholder="Enter your API key"
+style="width:100%;padding:12px;margin:10px 0">
+<button onclick="connectGold()">Connect Gold</button>
+</div>
+
+<div class="card">
+<small>Gold price — last closed M5</small>
+<div id="goldPrice" class="big">--</div>
+</div>
+
+<div class="card">
+<small>Main Trend Direction</small>
+<div id="goldTrend" class="big wait">WAIT</div>
+<p id="goldReason"></p>
+</div>
+
+<div class="card">
+<small>Entry Signal</small>
+<div id="goldSignal" class="big wait">WAIT</div>
+<p id="goldDetail"></p>
+</div>
+
+<div class="card">
+<h3>Gold Multi-Timeframe Analysis</h3>
+<table>
+<thead>
+<tr>
+<th>TF</th>
+<th>Trend</th>
+<th>K / D</th>
+<th>Momentum</th>
+</tr>
+</thead>
+<tbody id="goldRows"></tbody>
+</table>
+</div>
+
+<div class="card">
+<small>Stochastic (3,3,3) | Levels 90 / 6</small>
+<p id="goldStatus">Not connected</p>
+<button onclick="refreshGold()">Refresh Gold</button>
+</div>
+</section>
+
+<script>
+document.title="AI TREND PRO V1.1";
+document.querySelector("h1").textContent=
+"AI TREND PRO V1.1";
+
+const goldFrames={
+M5:["5min",300],
+M15:["15min",900],
+M30:["30min",1800],
+H1:["1h",3600],
+H4:["4h",14400],
+D1:["1day",86400]
+};
+
+let goldApiKey="";
+let goldBusy=false;
+let goldLastRequest=0;
+let goldCache={};
+
+const goldEl=id=>document.getElementById(id);
+
+function goldColor(t){
+return /BUY|BULL/.test(t)?"buy":
+/SELL|BEAR/.test(t)?"sell":"wait";
+}
+
+function connectGold(){
+goldApiKey=goldEl("goldKey").value.trim();
+if(!goldApiKey)return;
+goldEl("goldKey").value="";
+refreshGold();
+}
+
+async function goldCandles(name){
+const [interval,sec]=goldFrames[name];
+const now=Date.now()/1000;
+
+const cached=goldCache[name];
+if(cached && now<cached.until)
+return cached.bars;
+
+const params=new URLSearchParams({
+symbol:"XAU/USD",
+interval,
+outputsize:"100",
+timezone:"UTC",
+apikey:goldApiKey
+});
+
+const r=await fetch(
+"https://api.twelvedata.com/time_series?"+params,
+{cache:"no-store",
+signal:AbortSignal.timeout(20000)}
+);
+
+if(!r.ok)throw Error("Gold API HTTP "+r.status);
+
+const j=await r.json();
+
+if(!Array.isArray(j.values))
+throw Error("Gold API unavailable or plan restricted");
+
+const bars=j.values.map(x=>({
+t:Date.parse(x.datetime.replace(" ","T")+"Z")/1000,
+high:Number(x.high),
+low:Number(x.low),
+close:Number(x.close)
+})).filter(x=>
+Number.isFinite(x.t)&&
+Number.isFinite(x.high)&&
+Number.isFinite(x.low)&&
+Number.isFinite(x.close)&&
+x.low>0&&x.high>=x.close&&
+x.low<=x.close&&x.t+sec<=now
+).sort((a,b)=>a.t-b.t);
+
+if(bars.length<55)
+throw Error(name+": insufficient Gold candles");
+
+goldCache[name]={
+bars,
+until:Math.min(now+sec,
+bars.at(-1).t+2*sec)
+};
+
+return bars;
+}
+
+async function refreshGold(){
+if(goldBusy)return;
+
+if(!goldApiKey){
+goldEl("goldStatus").textContent=
+"Enter API key first";
+return;
+}
+
+if(Date.now()-goldLastRequest<60000){
+goldEl("goldStatus").textContent=
+"Please wait 60 seconds between requests";
+return;
+}
+
+goldBusy=true;
+goldLastRequest=Date.now();
+
+try{
+goldEl("goldStatus").textContent="Updating Gold...";
+show("goldSignal","WAIT","wait");
+
+const a={};
+let stale=false;
+let lastTime=0;
+
+for(const name of Object.keys(goldFrames)){
+const b=await goldCandles(name);
+const sec=goldFrames[name][1];
+
+if(Date.now()/1000-b.at(-1).t>2*sec+120)
+stale=true;
+
+if(name==="M5")lastTime=b.at(-1).t+sec;
+
+a[name]=analyse(b);
+}
+
+let trend="SIDEWAYS";
+
+if(a.D1.trend==="BULLISH" &&
+a.H4.trend==="BULLISH")
+trend="BULLISH";
+
+if(a.D1.trend==="BEARISH" &&
+a.H4.trend==="BEARISH")
+trend="BEARISH";
+
+let signal="WAIT";
+let detail="Waiting for trend-aligned entry";
+
+if(!stale && trend==="BULLISH" &&
+a.H1.trend==="BULLISH" &&
+a.M30.trend!=="BEARISH"){
+
+if(a.M15.k>a.M15.d && a.M5.up){
+signal="BUY WATCH";
+detail="Fresh bullish M5 crossover";
+}else if(a.M5.k<=6 || a.M15.k<=6){
+signal="BUY READINESS";
+detail="Monitoring bullish pullback";
+}
+}
+
+if(!stale && trend==="BEARISH" &&
+a.H1.trend==="BEARISH" &&
+a.M30.trend!=="BULLISH"){
+
+if(a.M15.k<a.M15.d && a.M5.down){
+signal="SELL WATCH";
+detail="Fresh bearish M5 crossover";
+}else if(a.M5.k>=90 || a.M15.k>=90){
+signal="SELL READINESS";
+detail="Monitoring bearish pullback";
+}
+}
+
+if(stale){
+signal="WAIT";
+detail="Market closed or delayed data";
+}
+
+show("goldTrend",trend,goldColor(trend));
+show("goldSignal",signal,goldColor(signal));
+
+goldEl("goldPrice").textContent=
+"$"+a.M5.p.toFixed(2);
+
+goldEl("goldReason").textContent=
+"D1: "+a.D1.trend+
+" | H4: "+a.H4.trend+
+" | H1: "+a.H1.trend;
+
+goldEl("goldDetail").textContent=detail;
+
+goldEl("goldRows").innerHTML=
+Object.entries(a).map(([n,x])=>
+`<tr>
+<td>${n}</td>
+<td class="${goldColor(x.trend)}">${x.trend}</td>
+<td>${x.k.toFixed(1)} / ${x.d.toFixed(1)}</td>
+<td class="${goldColor(x.momentum)}">${x.momentum}</td>
+</tr>`).join("");
+
+goldEl("goldStatus").textContent=
+(stale?"STALE DATA | ":"Closed candles | ")+
+new Date(lastTime*1000).toLocaleString();
+
+}catch(e){
+show("goldTrend","DATA ERROR","wait");
+show("goldSignal","WAIT","wait");
+goldEl("goldPrice").textContent="--";
+goldEl("goldRows").innerHTML="";
+goldEl("goldReason").textContent="";
+goldEl("goldDetail").textContent="No valid signal";
+goldEl("goldStatus").textContent=e.message;
+}finally{
+goldBusy=false;
+}
+}
+</script>
 </body>
 </html>
